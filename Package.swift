@@ -46,7 +46,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AsyncBluetoothDebugTests",
-            dependencies: ["AsyncBluetoothDebug"],
+            dependencies: ["AsyncBluetooth"],
             path: "Tests"
         ),
     ],

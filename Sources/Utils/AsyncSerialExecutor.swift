@@ -28,7 +28,6 @@ actor AsyncSerialExecutor<Value> {
         let id: UUID
         let block: () -> Void
         let continuation: CheckedContinuation<Value, Error>
-        var isCanceled = false
     }
     
     private struct CurrentWork {
@@ -103,38 +102,31 @@ actor AsyncSerialExecutor<Value> {
         }
     }
     
-    /// Grabs the next available work from the queue. If it's not canceled, executes it. Otherwise sends a
-    /// `AsyncSerialExecutor.canceled` error.
+    /// Grabs the next available work from the queue and executes it.
     private func dequeueIfNecessary() {
         guard !self.isExecutingWork && !self.queue.isEmpty else { return }
-        
+
         let queuedWork = self.queue.removeFirst()
-        
-        guard !queuedWork.isCanceled else {
-            queuedWork.continuation.resume(throwing: AsyncSerialExecutorError.canceled)
-            self.scheduleDequeue()
-            return
-        }
-        
+
         self.currentWork = CurrentWork(id: queuedWork.id, continuation: queuedWork.continuation)
         
         queuedWork.block()
     }
 
-    /// Cancels the work with the given ID. If the work is executing it will be immediately canceled. If it's queued,
-    /// the work will get flagged and once its dequeued, it will get canceled without executing.
+    /// Cancels the work with the given ID immediately, whether it's executing or queued. Queued work can't wait for its
+    /// turn to get canceled: the work ahead of it may never complete.
     private func cancelWork(id: UUID) {
         guard let currentWork = self.currentWork, currentWork.id == id else {
-            self.markQueuedWorkAsCanceled(id: id)
+            self.cancelQueuedWork(id: id)
             return
         }
         currentWork.continuation.resume(throwing: AsyncSerialExecutorError.canceled)
         self.currentWork = nil
         self.scheduleDequeue()
     }
-    
-    private func markQueuedWorkAsCanceled(id: UUID) {
+
+    private func cancelQueuedWork(id: UUID) {
         guard let index = self.queue.firstIndex(where: { $0.id == id }) else { return }
-        self.queue[index].isCanceled = true
+        self.queue.remove(at: index).continuation.resume(throwing: AsyncSerialExecutorError.canceled)
     }
 }

@@ -68,17 +68,47 @@ class AsyncSerailExecutorTests: XCTestCase {
             }
         }
         let task2 = Self.enqueueTask(on: queue, state: state)
-        Self.enqueueTask(on: queue, state: state)
+        let task3Executed = expectation(description: "task 3 executed")
+        Self.enqueueTask(on: queue, state: state) {
+            task3Executed.fulfill()
+        }
 
         task2.cancel()
-        
+
         await _ = task2.result
-        
+        await fulfillment(of: [task3Executed], timeout: 2)
+
         XCTAssert(!state.taskStates[1].executed)
         XCTAssert(state.taskStates[1].isComplete)
         
         XCTAssert(state.taskStates[2].executed)
         XCTAssert(!state.taskStates[2].isComplete)
+    }
+
+    /// A GATT call whose link is gone may never complete. Work queued behind it must still be cancelable.
+    func testCanceledTaskEndsWhileWorkAheadOfItNeverCompletes() async {
+        let state = State()
+        let queue = AsyncSerialExecutor<Void>()
+
+        let stuckStarted = expectation(description: "stuck work started")
+        Self.enqueueTask(on: queue, state: state) {
+            stuckStarted.fulfill()
+        }
+        await fulfillment(of: [stuckStarted], timeout: 2)
+
+        let task2 = Self.enqueueTask(on: queue, state: state)
+        let task2Ended = expectation(description: "canceled work ended")
+        Task {
+            _ = await task2.result
+            task2Ended.fulfill()
+        }
+        // Let the work reach the queue before canceling it.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        task2.cancel()
+
+        await fulfillment(of: [task2Ended], timeout: 2)
+        XCTAssert(!state.taskStates[1].executed)
+        XCTAssert(!state.taskStates[0].isComplete)
     }
 
     
